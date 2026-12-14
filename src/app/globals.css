@@ -1,26 +1,154 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg-canvas: #FAF6F0;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F3ECE1;
+  --ink-primary: #231C16;
+  --ink-secondary: #6B5E52;
+  --border-warm: #E8DFD1;
+  --brand-terracotta: #C4562B;
+  --brand-terracotta-hover: #A8451F;
+  --brand-terracotta-soft: #FCECE6;
+  --tm-sage: #2E6F4E;
+  --tm-sage-soft: #E8F3EC;
+  --warn-amber: #B45309;
+  --warn-amber-bg: #FEF3C7;
+  --danger-red: #B91C1C;
+  --danger-red-soft: #FEE2E2;
+  color-scheme: light;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-subtle: var(--bg-subtle);
+  --color-ink: var(--ink-primary);
+  --color-ink-muted: var(--ink-secondary);
+  --color-border-warm: var(--border-warm);
+  --color-brand: var(--brand-terracotta);
+  --color-brand-hover: var(--brand-terracotta-hover);
+  --color-brand-soft: var(--brand-terracotta-soft);
+  --color-tm: var(--tm-sage);
+  --color-tm-soft: var(--tm-sage-soft);
+  --font-sans: var(--font-sans-body), system-ui, -apple-system, sans-serif;
+  --font-display: var(--font-display-serif), Georgia, serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  scroll-behavior: smooth;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans-body), system-ui, -apple-system, sans-serif;
+  accent-color: var(--brand-terracotta);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Fluid editorial display heading scale (max <= 2.5x min) */
+.font-editorial {
+  font-family: var(--font-display-serif), Georgia, serif;
+  letter-spacing: -0.015em;
+}
+
+.heading-hero {
+  font-family: var(--font-display-serif), Georgia, serif;
+  font-size: clamp(1.75rem, 1.35rem + 1.8vw, 2.75rem);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.heading-cook-step {
+  font-size: clamp(1.25rem, 1.05rem + 1vw, 1.65rem);
+  line-height: 1.5;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Modern Web Guidance: native <dialog> scroll containment & backdrop */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(35, 28, 22, 0.48);
+  backdrop-filter: blur(4px);
+}
+
+/* Focus indicators */
+:where(a:any-link, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2.5px solid var(--brand-terracotta);
+  outline-offset: 2px;
+}
+
+/* Form control minimum readable size (prevents iOS auto-zoom) */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+select,
+textarea {
+  font-size: max(1rem, 1em);
+}
+
+/* Brand-consistent checkbox fallback for environments without accent-color */
+@supports not (accent-color: #C4562B) {
+  input[type="checkbox"].brand-checkbox {
+    appearance: none;
+    width: 1.35rem;
+    height: 1.35rem;
+    border: 2px solid #8C7B6B;
+    border-radius: 0.35rem;
+    background: #FFFFFF;
+    display: inline-grid;
+    place-content: center;
+    cursor: pointer;
+  }
+
+  input[type="checkbox"].brand-checkbox:checked {
+    background-color: var(--brand-terracotta);
+    border-color: var(--brand-terracotta);
+  }
+
+  input[type="checkbox"].brand-checkbox:checked::after {
+    content: "✓";
+    color: #FFFFFF;
+    font-size: 0.9rem;
+    font-weight: 700;
+    line-height: 1;
+  }
+}
+
+/* Safe area helpers for mobile PWAs */
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+/* Visually hidden accessible utility */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
 }

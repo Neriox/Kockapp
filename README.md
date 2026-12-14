@@ -1,36 +1,38 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Unser Kochbuch – Privates Familien-Kochbuch (PWA)
 
-## Getting Started
+Eine mobile-first Web-App (installierbar als PWA für Smartphone & Desktop) für zwei Personen mit einheitlichem Rezeptformat, deterministischer Thermomix- & Portions-Skalierung, ablenkungsfreiem Kochmodus und direkter **FamilyOS**-Einkaufslisten-Integration über Supabase.
 
-First, run the development server:
+## Features
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+- **Dreigleisiger KI-Rezept-Importer (`/import`):**
+  1. **Per Link (URL):** Liest strukturierte JSON-LD-Rezepte (`@type: "Recipe"`) und freie Kochblogs aus und sichert Rezeptfotos automatisch im Supabase-Storage-Bucket `cookbook-images`. Erkennt Login-geschützte Seiten (z. B. Cookidoo) mit direktem 1-Klick-Wechsel zu *Text einfügen*.
+  2. **Per Text (Copy & Paste):** Wandelt kopierte Rezepte aus Cookidoo, PDFs oder WhatsApp mit Gemini Structured JSON Output (`gemini-4-hydrogen`) ins einheitliche Format um.
+  3. **Per Foto / Screenshot:** Multi-Foto-Auslesung (bis zu 5 Seiten gleichzeitig) per Gemini Vision inkl. Erkennung von Thermomix-Symbolen.
+- **Deterministische Skalierungs-Engine (`src/lib/scaling.ts`):**
+  - Schnellwahl **2 | 4 | 6 | 8 | 10 Personen** + `–`/`+`.
+  - Küchentaugliche Rundung für Gewichte/Volumen (inkl. `g` → `kg` und `ml` → `l`), Stückzahl-Schutz (nie `0` Eier), Mindestmengen für Gewürze/Öl sowie schrittbezogene Teilmengen (`fraction`).
+  - **Mixtopf-Überlauf-Warnung** ab > 2,0 l oder ≥ 8 Portionen bei Thermomix-Rezepten.
+- **Mobile-First Kochmodus (`/recipes/[id]/cook`):**
+  - Screen Wake Lock (`Display bleibt an`), schrittbezogene skalierte Zutaten direkt im Schritt, visuelle Thermomix-Badges, parallele klickbare Live-Timer mit Signalton, Swipe-Navigation und `localStorage`-Fortschrittsspeicherung.
+- **FamilyOS-Einkaufslisten-Sync (`src/lib/familyos-sync.ts`):**
+  - Alle Zutaten starten **ungehakt** – du wählst nur aus, was fehlt.
+  - Intelligente Dubletten- & Mengen-Zusammenführung gegen offene FamilyOS-Einträge (z. B. `500 g Kartoffeln` + `500 g Kartoffeln` → `1 kg Kartoffeln`).
+- **Suche & Kühlschrank-Modus:** Volltextsuche, 1-Klick-Filter (`Thermomix`, `Ohne TM`, `Favoriten`, `Kind-tauglich`, `Schnell <30 Min.`), Kategorie-Filter und Zutaten-Suche (*„Was habe ich im Kühlschrank?“*).
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Einrichtung für Live-Betrieb mit FamilyOS & Gemini
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. **Abhängigkeiten installieren:**
+   ```bash
+   npm install
+   ```
+2. **Supabase-Migration ausführen:**
+   Öffne im bestehenden FamilyOS-Supabase-Projekt den **SQL Editor** und führe [`supabase/migrations/001_cookbook_schema.sql`](supabase/migrations/001_cookbook_schema.sql) aus. Alle neuen Tabellen nutzen das Präfix `cookbook_`.
+   Trage danach eure beiden Google-E-Mail-Adressen in `public.cookbook_allowed_emails` ein.
+3. **Umgebungsvariablen anlegen:**
+   Kopiere `.env.example` nach `.env.local` und trage `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, `ALLOWED_FAMILY_EMAILS` und ggf. die FamilyOS-Tabellenspalten ein (`src/lib/familyos-config.ts`).
+   > *Ohne gesetzte Supabase-Variablen startet die App automatisch im lokalen Vorschau-Modus mit Beispieldaten im Browser (`localStorage`).*
+4. **Tests & Start:**
+   ```bash
+   npm test
+   npm run dev
+   ```
