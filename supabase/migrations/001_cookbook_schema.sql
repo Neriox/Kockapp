@@ -193,6 +193,15 @@ create policy "cookbook_steps_all"
   using (public.cookbook_is_family_member())
   with check (public.cookbook_is_family_member());
 
+-- Explizite Rollen-Berechtigungen (Supabase hardened defaults)
+revoke all on public.cookbook_allowed_emails, public.cookbook_recipes, public.cookbook_ingredients, public.cookbook_steps from anon;
+grant select on public.cookbook_allowed_emails to authenticated;
+grant select, insert, update, delete on public.cookbook_allowed_emails to service_role;
+grant select, insert, update, delete on public.cookbook_recipes to authenticated, service_role;
+grant select, insert, update, delete on public.cookbook_ingredients to authenticated, service_role;
+grant select, insert, update, delete on public.cookbook_steps to authenticated, service_role;
+grant execute on function public.cookbook_is_family_member() to authenticated, service_role;
+
 -- ============================================================================
 -- Supabase Storage Bucket `cookbook-images`
 -- ============================================================================
