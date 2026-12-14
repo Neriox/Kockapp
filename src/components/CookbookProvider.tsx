@@ -36,7 +36,8 @@ interface CookbookContextValue {
   saveNotes: (id: string, notes: string | null) => Promise<void>;
   markAsCooked: (id: string, quickNote?: string) => Promise<void>;
   sendToFamilyOs: (
-    items: ShoppingTransferItem[]
+    items: ShoppingTransferItem[],
+    recipeTitle?: string
   ) => Promise<{ addedCount: number; updatedCount: number }>;
   toggleDemoShoppingItem: (id: string) => void;
   clearCompletedDemoShopping: () => void;
@@ -419,13 +420,14 @@ export function CookbookProvider({ children }: { children: React.ReactNode }) {
 
   const sendToFamilyOs = useCallback(
     async (
-      items: ShoppingTransferItem[]
+      items: ShoppingTransferItem[],
+      recipeTitle?: string
     ): Promise<{ addedCount: number; updatedCount: number }> => {
       if (mode === "supabase") {
         const res = await fetch("/api/familyos/shopping-list", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ items }),
+          body: JSON.stringify({ items, recipeTitle }),
         });
         const data = await res.json();
         if (!res.ok) {
@@ -439,17 +441,25 @@ export function CookbookProvider({ children }: { children: React.ReactNode }) {
 
       // Demo-Modus nutzt exakt dieselbe deterministische Merge-Logik wie Supabase!
       const openOnly = demoShoppingList.filter((item) => !item.completed);
-      const plan = planShoppingListSync(openOnly, items);
+      const plan = planShoppingListSync(openOnly, items, recipeTitle);
 
       let nextList = demoShoppingList.map((existing) => {
         const upd = plan.updates.find((u) => u.id === existing.id);
-        return upd ? { ...existing, title: upd.newTitle } : existing;
+        if (!upd) return existing;
+        return {
+          ...existing,
+          title: upd.newTitle,
+          shopping_category: upd.shoppingCategory ?? existing.shopping_category ?? null,
+          notes: upd.notes !== undefined ? upd.notes : existing.notes ?? null,
+        };
       });
 
       const inserted: FamilyOsOpenItem[] = plan.inserts.map((ins) => ({
         id: `demo-task-${makeUuid()}`,
         title: ins.title,
         completed: false,
+        shopping_category: ins.shoppingCategory,
+        notes: ins.notes,
       }));
 
       nextList = [...nextList, ...inserted];

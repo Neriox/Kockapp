@@ -20,26 +20,58 @@ create table if not exists public.cookbook_allowed_emails (
 --   ('frau.email@gmail.com', 'Frau')
 -- on conflict (email) do nothing;
 
--- Hilfsfunktion für RLS: Prüft authentifizierten Nutzer gegen Whitelist
--- (oder erlaubt alle authentifizierten FamilyOS-Nutzer, solange die Whitelist leer ist,
--- damit der erste Login sofort funktioniert – sobald Einträge vorhanden sind, greift die Whitelist strikt).
+-- Hilfsfunktion für RLS:
+-- 1. Erkennt automatisch bestehende FamilyOS-Nutzer aus `public.profiles` (role IN ('admin', 'member')),
+--    sofern FamilyOS in derselben Supabase-Instanz läuft.
+-- 2. Unterstützt zusätzlich `public.cookbook_allowed_emails` (inkl. @googlemail.com -> @gmail.com).
+-- 3. Ist `profiles` nicht vorhanden und `cookbook_allowed_emails` leer, sind authentifizierte Nutzer zugelassen.
 create or replace function public.cookbook_is_family_member()
 returns boolean
-language sql
+language plpgsql
 stable
 security definer
 set search_path = public
 as $$
-  select
-    auth.role() = 'authenticated'
-    and (
-      not exists (select 1 from public.cookbook_allowed_emails)
-      or exists (
+declare
+  normalized_jwt_email text;
+  has_familyos_profile boolean := false;
+begin
+  if auth.role() <> 'authenticated' then
+    return false;
+  end if;
+
+  if to_regclass('public.profiles') is not null then
+    execute $q$
+      select exists (
         select 1
-        from public.cookbook_allowed_emails
-        where lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+        from public.profiles
+        where id = auth.uid()
+          and role in ('admin', 'member')
       )
+    $q$
+    into has_familyos_profile;
+
+    if has_familyos_profile then
+      return true;
+    end if;
+  end if;
+
+  normalized_jwt_email := regexp_replace(
+    lower(coalesce(auth.jwt() ->> 'email', '')),
+    '@googlemail\.com$',
+    '@gmail.com'
+  );
+
+  if exists (select 1 from public.cookbook_allowed_emails) then
+    return exists (
+      select 1
+      from public.cookbook_allowed_emails
+      where regexp_replace(lower(email), '@googlemail\.com$', '@gmail.com') = normalized_jwt_email
     );
+  end if;
+
+  return to_regclass('public.profiles') is null;
+end;
 $$;
 
 -- 2. Rezepte-Haupttabelle

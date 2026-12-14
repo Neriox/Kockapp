@@ -1,25 +1,34 @@
 /**
  * Zentrale Konfiguration für die Anbindung an die bestehende FamilyOS-Einkaufsliste
- * in derselben Supabase-Instanz.
+ * in derselben Supabase-Instanz (abgeglichen mit `Neriox/familyos`).
  *
- * Um das exakte Schema eurer FamilyOS-Tabellen auszulesen, einmal im Supabase SQL-Editor ausführen:
- *
- *   SELECT table_name, column_name, data_type, is_nullable
- *   FROM information_schema.columns
- *   WHERE table_schema = 'public'
- *     AND table_name IN ('lists', 'tasks', 'folders', 'shopping_items')
- *   ORDER BY table_name, ordinal_position;
- *
- * Anschließend können die Werte unten oder über Umgebungsvariablen (.env.local) angepasst werden.
+ * FamilyOS Schema:
+ *   - lists: `id`, `name` ('Einkaufsliste'), `list_type` ('shopping'), `is_shared` (true), `is_pinned` (true)
+ *   - tasks: `id`, `list_id`, `title`, `notes`, `completed`, `assigned_to`, `shopping_category`, `created_by`
  */
+export const FAMILYOS_SHOPPING_CATEGORIES = [
+  "Obst & Gemüse",
+  "Kühlregal",
+  "Backwaren",
+  "Vorrat",
+  "Getränke",
+  "Haushalt",
+  "Drogerie",
+  "Sonstiges",
+] as const;
+
+export type FamilyOsShoppingCategory = (typeof FAMILYOS_SHOPPING_CATEGORIES)[number];
+
 export interface FamilyOsConfig {
-  /** Tabellenname für die Einkaufslisten-Einträge in FamilyOS (z. B. "tasks" oder "shopping_items") */
+  /** Tabellenname für die Einkaufslisten-Einträge in FamilyOS */
   shoppingTable: string;
-  /** Optionale Listen-Tabelle in FamilyOS (z. B. "lists"), um die Einkaufsliste über den Namen zu finden */
+  /** Listen-Tabelle in FamilyOS, um die geteilte Einkaufsliste zu finden */
   listsTable: string;
-  /** Feste UUID der Einkaufsliste in FamilyOS (falls bekannt, überschreibt die Namenssuche) */
+  /** Optionale feste UUID der Einkaufsliste (überschreibt die automatische Suche) */
   shoppingListId: string;
-  /** Name der Ziel-Liste in FamilyOS, falls keine feste ID gesetzt ist */
+  /** Erwarteter list_type in FamilyOS (`shopping`) */
+  shoppingListType: string;
+  /** Fallback-Listenname in FamilyOS (`Einkaufsliste`) */
   shoppingListName: string;
   columns: {
     id: string;
@@ -27,6 +36,9 @@ export interface FamilyOsConfig {
     completed: string;
     listId: string;
     createdBy: string;
+    shoppingCategory: string;
+    notes: string;
+    assignedTo: string;
   };
 }
 
@@ -34,6 +46,7 @@ export const familyOsConfig: FamilyOsConfig = {
   shoppingTable: process.env.FAMILYOS_SHOPPING_TABLE?.trim() || "tasks",
   listsTable: process.env.FAMILYOS_LISTS_TABLE?.trim() || "lists",
   shoppingListId: process.env.FAMILYOS_SHOPPING_LIST_ID?.trim() || "",
+  shoppingListType: process.env.FAMILYOS_SHOPPING_LIST_TYPE?.trim() || "shopping",
   shoppingListName: process.env.FAMILYOS_SHOPPING_LIST_NAME?.trim() || "Einkaufsliste",
   columns: {
     id: process.env.FAMILYOS_COL_ID?.trim() || "id",
@@ -41,5 +54,9 @@ export const familyOsConfig: FamilyOsConfig = {
     completed: process.env.FAMILYOS_COL_COMPLETED?.trim() || "completed",
     listId: process.env.FAMILYOS_COL_LIST_ID?.trim() || "list_id",
     createdBy: process.env.FAMILYOS_COL_CREATED_BY?.trim() || "created_by",
+    shoppingCategory:
+      process.env.FAMILYOS_COL_SHOPPING_CATEGORY?.trim() || "shopping_category",
+    notes: process.env.FAMILYOS_COL_NOTES?.trim() || "notes",
+    assignedTo: process.env.FAMILYOS_COL_ASSIGNED_TO?.trim() || "assigned_to",
   },
 };

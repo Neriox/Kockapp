@@ -152,4 +152,6 @@ export interface FamilyOsOpenItem {
   id: string;
   title: string;
   completed?: boolean;
+  shopping_category?: string | null;
+  notes?: string | null;
 }

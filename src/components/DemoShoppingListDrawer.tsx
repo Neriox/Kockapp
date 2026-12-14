@@ -130,15 +130,27 @@ export function DemoShoppingListDrawer({
                       aria-hidden="true"
                     />
                   )}
-                  <span
-                    className={`flex-1 text-base ${
-                      item.completed
-                        ? "line-through text-[var(--ink-secondary)]"
-                        : "text-[var(--ink-primary)] font-medium"
-                    }`}
-                  >
-                    {item.title}
-                  </span>
+                  <div className="flex-1 min-w-0">
+                    <span
+                      className={`block text-base ${
+                        item.completed
+                          ? "line-through text-[var(--ink-secondary)]"
+                          : "text-[var(--ink-primary)] font-medium"
+                      }`}
+                    >
+                      {item.title}
+                    </span>
+                    {item.notes && (
+                      <span className="block text-xs text-[var(--ink-secondary)] truncate">
+                        {item.notes}
+                      </span>
+                    )}
+                  </div>
+                  {item.shopping_category && (
+                    <span className="shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--tm-sage-soft)] text-[var(--tm-sage)] border border-[#2E6F4E]/20">
+                      {item.shopping_category}
+                    </span>
+                  )}
                 </label>
               );
             })}

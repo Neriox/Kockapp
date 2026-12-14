@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isSupabaseConfigured } from "@/lib/env";
+import { FAMILYOS_SHOPPING_CATEGORIES } from "@/lib/familyos-config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   fetchOpenFamilyOsItems,
@@ -8,6 +9,7 @@ import {
 } from "@/lib/familyos-sync";
 
 const TransferSchema = z.object({
+  recipeTitle: z.string().trim().max(200).optional(),
   items: z
     .array(
       z.object({
@@ -15,6 +17,7 @@ const TransferSchema = z.object({
         normalizedName: z.string().trim().max(160).optional(),
         amount: z.number().min(0).nullable(),
         unit: z.string().trim().max(40).default(""),
+        shoppingCategory: z.enum(FAMILYOS_SHOPPING_CATEGORIES).nullable().optional(),
       })
     )
     .min(1, "Bitte wähle mindestens eine Zutat aus."),
@@ -78,7 +81,8 @@ export async function POST(request: Request) {
     const result = await syncToFamilyOsSupabase(
       supabase,
       user?.id ?? null,
-      parsed.data.items
+      parsed.data.items,
+      parsed.data.recipeTitle
     );
 
     return NextResponse.json({

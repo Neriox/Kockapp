@@ -10,18 +10,31 @@ export function isGeminiConfigured(): boolean {
 
 export function getGeminiModel(): string {
   const raw = process.env.GEMINI_MODEL?.trim();
-  if (!raw || raw.startsWith("gemini-2.5") || raw.startsWith("gemini-2.0") || raw.startsWith("gemini-1.5")) {
+  if (
+    !raw ||
+    raw.startsWith("gemini-2.5") ||
+    raw.startsWith("gemini-2.0") ||
+    raw.startsWith("gemini-1.5")
+  ) {
     return "gemini-4-hydrogen";
   }
   return raw;
 }
 
+export function normalizeGoogleEmail(email: string): string {
+  return email.trim().toLowerCase().replace(/@googlemail\.com$/, "@gmail.com");
+}
+
 export function getAllowedFamilyEmails(): string[] {
-  const raw = process.env.ALLOWED_FAMILY_EMAILS?.trim();
+  // Unterstützt sowohl FamilyOS-Standard (ALLOWED_EMAILS) als auch ALLOWED_FAMILY_EMAILS
+  const raw =
+    process.env.ALLOWED_EMAILS?.trim() ||
+    process.env.ALLOWED_FAMILY_EMAILS?.trim() ||
+    "";
   if (!raw) return [];
   return raw
     .split(",")
-    .map((entry) => entry.trim().toLowerCase())
+    .map((entry) => normalizeGoogleEmail(entry))
     .filter(Boolean);
 }
 
@@ -29,5 +42,5 @@ export function isEmailAllowed(email: string | null | undefined): boolean {
   const allowed = getAllowedFamilyEmails();
   if (allowed.length === 0) return true;
   if (!email) return false;
-  return allowed.includes(email.trim().toLowerCase());
+  return allowed.includes(normalizeGoogleEmail(email));
 }

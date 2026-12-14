@@ -1,5 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { familyOsConfig } from "@/lib/familyos-config";
+import {
+  familyOsConfig,
+  type FamilyOsShoppingCategory,
+} from "@/lib/familyos-config";
 import { formatGermanNumber, formatKitchenFraction } from "@/lib/scaling";
 import type { FamilyOsOpenItem } from "@/types/cookbook";
 
@@ -8,6 +11,7 @@ export interface ShoppingTransferItem {
   normalizedName?: string;
   amount: number | null;
   unit: string;
+  shoppingCategory?: FamilyOsShoppingCategory | null;
 }
 
 export interface ParsedShoppingItem {
@@ -23,10 +27,14 @@ export interface PlannedUpdate {
   id: string;
   previousTitle: string;
   newTitle: string;
+  shoppingCategory?: FamilyOsShoppingCategory;
+  notes?: string | null;
 }
 
 export interface PlannedInsert {
   title: string;
+  shoppingCategory: FamilyOsShoppingCategory;
+  notes: string | null;
 }
 
 export interface SyncPlan {
@@ -412,9 +420,64 @@ function combineIncompatible(
   return `${existingWithoutTrailingName} + ${incomingPrefix} ${cleanName}`.trim();
 }
 
+const PRODUCE_REGEX =
+  /\b(kartoffel|brokkoli|broccoli|zwiebel|frühlingszwiebel|knoblauch|möhre|karotte|tomate|kirschtomate|apfel|spinat|babyspinat|paprika|gurke|zitrone|limette|petersilie|basilikum|champignon|pilz|lauch|porree|salat|zucchini|blumenkohl|aubergine|avocado|ingwer|sellerie|kräuter|banane|beere|erdbeere|birne|orange)\b/i;
+
+const CHILLED_REGEX =
+  /\b(sahne|schlagsahne|käse|gouda|emmentaler|mozzarella|parmesan|feta|butter|margarine|milch|ei|frischkäse|quark|joghurt|schmand|creme fraiche|crème fraîche|hackfleisch|rinderhackfleisch|fleisch|hähnchen|hühnchen|pute|schinken|speck|lachs|fisch|gnocchi|hefe|tofu|blätterteig|pizzateig)\b/i;
+
+const BAKERY_REGEX =
+  /\b(brot|brötchen|baguette|toast|semmel|ciabatta|laugen|croissant|paniermehl)\b/i;
+
+const BEVERAGE_REGEX =
+  /\b(mineralwasser|sprudel|saft|apfelsaft|orangensaft|wein|weißwein|rotwein|bier|cola|limo|kaffee|espresso|tee)\b/i;
+
+const PANTRY_REGEX =
+  /\b(nudel|spaghetti|penne|fusilli|macaroni|tagliatelle|reis|weizenmehl|mehl|dinkelmehl|zucker|puderzucker|vanillezucker|olivenöl|öl|sonnenblumenöl|rapsöl|passierte|stückige|tomatenmark|gemüsebrühe|brühe|muskat|muskatnuss|oregano|zimt|backpulver|natron|salz|pfeffer|essig|balsamico|senf|honig|haferflocken|linse|bohne|kichererbse|kokosmilch|sojasoße|kakao|schokolade|nuss|mandel|walnuss|haselnuss)\b/i;
+
+export function inferFamilyOsShoppingCategory(
+  normalizedName: string,
+  rawName = ""
+): FamilyOsShoppingCategory {
+  const combined = `${normalizedName} ${rawName}`.toLowerCase();
+
+  // Passierte / stückige Tomaten in Dose oder Packung gehören in den Vorrat (vor Obst & Gemüse prüfen)
+  if (
+    /\b(passierte|stückige|gehackte|geschälte)\s+tomate|\btomatenmark\b/i.test(
+      combined
+    )
+  ) {
+    return "Vorrat";
+  }
+
+  if (PRODUCE_REGEX.test(combined)) return "Obst & Gemüse";
+  if (CHILLED_REGEX.test(combined)) return "Kühlregal";
+  if (BAKERY_REGEX.test(combined)) return "Backwaren";
+  if (BEVERAGE_REGEX.test(combined)) return "Getränke";
+  if (PANTRY_REGEX.test(combined)) return "Vorrat";
+  return "Sonstiges";
+}
+
+function appendRecipeProvenanceNote(
+  existingNotes: string | null | undefined,
+  recipeTitle?: string
+): string | null {
+  const cleanTitle = recipeTitle?.trim();
+  if (!cleanTitle) return existingNotes ?? null;
+
+  const marker = `Aus Kochbuch: ${cleanTitle}`;
+  const current = existingNotes?.trim() ?? "";
+  if (!current) return marker;
+  if (current.toLowerCase().includes(cleanTitle.toLowerCase())) {
+    return current;
+  }
+  return `${current} · ${marker}`;
+}
+
 export function planShoppingListSync(
   existingOpenItems: FamilyOsOpenItem[],
-  incoming: ShoppingTransferItem[]
+  incoming: ShoppingTransferItem[],
+  recipeTitle?: string
 ): SyncPlan {
   // 1. Zuerst Dubletten innerhalb der neuen Auswahl zusammenführen
   const consolidatedIncoming: Array<{
@@ -422,6 +485,7 @@ export function planShoppingListSync(
     normalizedName: string;
     amount: number | null;
     unit: string;
+    shoppingCategory: FamilyOsShoppingCategory;
     compoundTitle?: string;
   }> = [];
 
@@ -430,6 +494,8 @@ export function planShoppingListSync(
     const norm = normalizeGermanIngredientName(
       rawItem.normalizedName?.trim() || cleanName
     );
+    const shoppingCategory =
+      rawItem.shoppingCategory ?? inferFamilyOsShoppingCategory(norm, cleanName);
 
     const existingBatchIdx = consolidatedIncoming.findIndex(
       (entry) => entry.normalizedName === norm
@@ -441,6 +507,7 @@ export function planShoppingListSync(
         normalizedName: norm,
         amount: rawItem.amount,
         unit: canonicalUnit(rawItem.unit ?? ""),
+        shoppingCategory,
       });
     } else {
       const target = consolidatedIncoming[existingBatchIdx];
@@ -477,6 +544,8 @@ export function planShoppingListSync(
   const parsedExisting = existingOpenItems.map((item) => ({
     id: item.id,
     rawTitle: item.title,
+    existingCategory: item.shopping_category ?? null,
+    existingNotes: item.notes ?? null,
     parsed: parseShoppingItemTitle(item.title),
   }));
 
@@ -493,6 +562,8 @@ export function planShoppingListSync(
         title:
           item.compoundTitle ??
           formatShoppingItemLabel(item.amount, item.unit, item.name),
+        shoppingCategory: item.shoppingCategory,
+        notes: appendRecipeProvenanceNote(null, recipeTitle),
       });
       continue;
     }
@@ -537,10 +608,17 @@ export function planShoppingListSync(
       }
     }
 
+    const nextNotes = appendRecipeProvenanceNote(
+      prevUpdate ? prevUpdate.notes : match.existingNotes,
+      recipeTitle
+    );
+
     updatesMap.set(match.id, {
       id: match.id,
       previousTitle: match.rawTitle,
       newTitle,
+      ...(match.existingCategory ? {} : { shoppingCategory: item.shoppingCategory }),
+      ...(nextNotes !== match.existingNotes ? { notes: nextNotes } : {}),
     });
   }
 
@@ -555,70 +633,129 @@ export function planShoppingListSync(
   };
 }
 
-async function resolveShoppingListId(supabase: SupabaseClient): Promise<string | null> {
+async function resolveShoppingListId(supabase: SupabaseClient): Promise<string> {
   if (familyOsConfig.shoppingListId) {
     return familyOsConfig.shoppingListId;
   }
-  const { data, error } = await supabase
+
+  const idCol = familyOsConfig.columns.id;
+
+  // 1. Bevorzugt geteilte FamilyOS-Liste mit list_type = 'shopping'
+  const { data: typedList } = await supabase
     .from(familyOsConfig.listsTable)
-    .select(familyOsConfig.columns.id)
-    .ilike("name", `%${familyOsConfig.shoppingListName}%`)
+    .select(idCol)
+    .eq("is_shared", true)
+    .eq("list_type", familyOsConfig.shoppingListType)
+    .order("is_pinned", { ascending: false })
+    .order("sort_order", { ascending: true })
     .limit(1)
     .maybeSingle();
 
-  if (error || !data) {
-    return null;
+  if (typedList) {
+    const idVal = (typedList as unknown as Record<string, unknown>)[idCol];
+    if (typeof idVal === "string") return idVal;
   }
-  const idVal = (data as unknown as Record<string, unknown>)[familyOsConfig.columns.id];
-  return typeof idVal === "string" ? idVal : null;
+
+  // 2. Fallback über Namen ("Einkaufsliste")
+  const { data: namedList } = await supabase
+    .from(familyOsConfig.listsTable)
+    .select(idCol)
+    .ilike("name", `%${familyOsConfig.shoppingListName}%`)
+    .order("is_shared", { ascending: false })
+    .order("sort_order", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+
+  if (namedList) {
+    const idVal = (namedList as unknown as Record<string, unknown>)[idCol];
+    if (typeof idVal === "string") return idVal;
+  }
+
+  throw new Error(
+    "Keine geteilte FamilyOS-Einkaufsliste gefunden. Bitte öffne FamilyOS einmalig (legt die Einkaufsliste automatisch an) oder setze FAMILYOS_SHOPPING_LIST_ID."
+  );
 }
 
 export async function fetchOpenFamilyOsItems(
   supabase: SupabaseClient
-): Promise<{ items: FamilyOsOpenItem[]; listId: string | null }> {
+): Promise<{ items: FamilyOsOpenItem[]; listId: string }> {
   const listId = await resolveShoppingListId(supabase);
   const cols = familyOsConfig.columns;
 
-  let query = supabase
+  const { data, error } = await supabase
     .from(familyOsConfig.shoppingTable)
-    .select(`${cols.id}, ${cols.title}, ${cols.completed}`)
-    .eq(cols.completed, false);
+    .select(
+      `${cols.id}, ${cols.title}, ${cols.completed}, ${cols.shoppingCategory}, ${cols.notes}`
+    )
+    .eq(cols.listId, listId)
+    .eq(cols.completed, false)
+    .order("created_at", { ascending: false });
 
-  if (listId) {
-    query = query.eq(cols.listId, listId);
-  }
-
-  const { data, error } = await query;
   if (error) {
     throw new Error(
       `FamilyOS-Einkaufsliste (${familyOsConfig.shoppingTable}) konnte nicht gelesen werden: ${error.message}`
     );
   }
 
-  const items: FamilyOsOpenItem[] = ((data ?? []) as unknown as Array<Record<string, unknown>>).map(
-    (row) => ({
+  const items: FamilyOsOpenItem[] = (
+    (data ?? []) as unknown as Array<Record<string, unknown>>
+  ).map((row) => {
+    const catVal = row[cols.shoppingCategory];
+    const notesVal = row[cols.notes];
+    return {
       id: String(row[cols.id]),
       title: String(row[cols.title] ?? ""),
       completed: Boolean(row[cols.completed]),
-    })
-  );
+      shopping_category: typeof catVal === "string" ? catVal : null,
+      notes: typeof notesVal === "string" ? notesVal : null,
+    };
+  });
 
   return { items, listId };
+}
+
+async function resolveValidProfileCreatedBy(
+  supabase: SupabaseClient,
+  userId: string | null
+): Promise<string | null> {
+  if (!userId) return null;
+  try {
+    const { data } = await supabase
+      .from("profiles")
+      .select("id")
+      .eq("id", userId)
+      .maybeSingle();
+    return data?.id ? String(data.id) : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function syncToFamilyOsSupabase(
   supabase: SupabaseClient,
   userId: string | null,
-  incoming: ShoppingTransferItem[]
+  incoming: ShoppingTransferItem[],
+  recipeTitle?: string
 ): Promise<{ addedCount: number; updatedCount: number; items: FamilyOsOpenItem[] }> {
   const { items: existingOpen, listId } = await fetchOpenFamilyOsItems(supabase);
-  const plan = planShoppingListSync(existingOpen, incoming);
+  const plan = planShoppingListSync(existingOpen, incoming, recipeTitle);
   const cols = familyOsConfig.columns;
+  const validCreatedBy = await resolveValidProfileCreatedBy(supabase, userId);
 
   for (const upd of plan.updates) {
+    const updatePayload: Record<string, unknown> = {
+      [cols.title]: upd.newTitle,
+    };
+    if (upd.shoppingCategory) {
+      updatePayload[cols.shoppingCategory] = upd.shoppingCategory;
+    }
+    if (upd.notes !== undefined) {
+      updatePayload[cols.notes] = upd.notes;
+    }
+
     const { error } = await supabase
       .from(familyOsConfig.shoppingTable)
-      .update({ [cols.title]: upd.newTitle })
+      .update(updatePayload)
       .eq(cols.id, upd.id);
     if (error) {
       throw new Error(`FamilyOS-Eintrag konnte nicht aktualisiert werden: ${error.message}`);
@@ -628,11 +765,16 @@ export async function syncToFamilyOsSupabase(
   if (plan.inserts.length > 0) {
     const insertRows = plan.inserts.map((ins) => {
       const row: Record<string, unknown> = {
+        [cols.listId]: listId,
         [cols.title]: ins.title,
         [cols.completed]: false,
+        [cols.assignedTo]: "unassigned",
+        [cols.shoppingCategory]: ins.shoppingCategory,
+        [cols.notes]: ins.notes,
       };
-      if (listId) row[cols.listId] = listId;
-      if (userId) row[cols.createdBy] = userId;
+      if (validCreatedBy) {
+        row[cols.createdBy] = validCreatedBy;
+      }
       return row;
     });
 

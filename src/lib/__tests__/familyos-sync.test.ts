@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   formatShoppingItemLabel,
+  inferFamilyOsShoppingCategory,
   normalizeGermanIngredientName,
   parseShoppingItemTitle,
   planShoppingListSync,
@@ -45,40 +46,72 @@ describe("normalizeGermanIngredientName & parseShoppingItemTitle", () => {
       rawTitle: "2 Eier",
     });
   });
+
+  it("ordnet Zutaten automatisch den exakten FamilyOS-Supermarktkategorien zu", () => {
+    expect(inferFamilyOsShoppingCategory("kartoffel", "Kartoffeln")).toBe("Obst & Gemüse");
+    expect(inferFamilyOsShoppingCategory("brokkoli", "Brokkoli")).toBe("Obst & Gemüse");
+    expect(inferFamilyOsShoppingCategory("käse", "Käse (gerieben)")).toBe("Kühlregal");
+    expect(inferFamilyOsShoppingCategory("ei", "Eier")).toBe("Kühlregal");
+    expect(inferFamilyOsShoppingCategory("spaghetti", "Spaghetti")).toBe("Vorrat");
+    expect(inferFamilyOsShoppingCategory("tomaten", "Stückige Tomaten")).toBe("Vorrat");
+    expect(inferFamilyOsShoppingCategory("baguette", "Baguette")).toBe("Backwaren");
+    expect(inferFamilyOsShoppingCategory("backpapier", "Backpapier")).toBe("Sonstiges");
+  });
 });
 
 describe("Härtetest 3: FamilyOS-Dubletten- & Mengen-Merge", () => {
   it("führt 500 g Kartoffeln + 500 g Kartoffeln zu genau einem Eintrag '1 kg Kartoffeln' zusammen", () => {
     // Schritt 1: Leere Einkaufsliste -> 500 g Kartoffeln anlegen
-    const step1 = planShoppingListSync([], [
+    const step1 = planShoppingListSync(
+      [],
+      [
+        {
+          name: "Kartoffeln (vorwiegend festkochend)",
+          normalizedName: "kartoffel",
+          amount: 500,
+          unit: "g",
+        },
+      ],
+      "Brokkoli-Kartoffel-Auflauf"
+    );
+    expect(step1.inserts).toEqual([
       {
-        name: "Kartoffeln (vorwiegend festkochend)",
-        normalizedName: "kartoffel",
-        amount: 500,
-        unit: "g",
+        title: "500 g Kartoffeln",
+        shoppingCategory: "Obst & Gemüse",
+        notes: "Aus Kochbuch: Brokkoli-Kartoffel-Auflauf",
       },
     ]);
-    expect(step1.inserts).toEqual([{ title: "500 g Kartoffeln" }]);
     expect(step1.updates).toHaveLength(0);
 
     // Schritt 2: Bestehender offener Eintrag in FamilyOS + nochmal 500 g Kartoffeln aus Rezept B
     const openInFamilyOs: FamilyOsOpenItem[] = [
-      { id: "task-1", title: step1.inserts[0].title, completed: false },
-    ];
-    const step2 = planShoppingListSync(openInFamilyOs, [
       {
-        name: "Kartoffeln (Drillinge)",
-        normalizedName: "kartoffel",
-        amount: 500,
-        unit: "g",
+        id: "task-1",
+        title: step1.inserts[0].title,
+        completed: false,
+        shopping_category: step1.inserts[0].shoppingCategory,
+        notes: step1.inserts[0].notes,
       },
-    ]);
+    ];
+    const step2 = planShoppingListSync(
+      openInFamilyOs,
+      [
+        {
+          name: "Kartoffeln (Drillinge)",
+          normalizedName: "kartoffel",
+          amount: 500,
+          unit: "g",
+        },
+      ],
+      "Ofen-Kartoffeln mit Gnocchi"
+    );
     expect(step2.inserts).toHaveLength(0);
     expect(step2.updates).toEqual([
       {
         id: "task-1",
         previousTitle: "500 g Kartoffeln",
         newTitle: "1 kg Kartoffeln",
+        notes: "Aus Kochbuch: Brokkoli-Kartoffel-Auflauf · Aus Kochbuch: Ofen-Kartoffeln mit Gnocchi",
       },
     ]);
 
@@ -97,8 +130,8 @@ describe("Härtetest 3: FamilyOS-Dubletten- & Mengen-Merge", () => {
 
   it("addiert kompatible Volumen (500 ml + 1 l = 1,5 l) und Stückzahlen (2 Eier + 3 Eier = 5 Eier)", () => {
     const open: FamilyOsOpenItem[] = [
-      { id: "t-1", title: "500 ml Sahne", completed: false },
-      { id: "t-2", title: "2 Eier", completed: false },
+      { id: "t-1", title: "500 ml Sahne", completed: false, shopping_category: "Kühlregal" },
+      { id: "t-2", title: "2 Eier", completed: false, shopping_category: "Kühlregal" },
     ];
     const plan = planShoppingListSync(open, [
       { name: "Sahne", amount: 1, unit: "l" },
@@ -114,7 +147,7 @@ describe("Härtetest 3: FamilyOS-Dubletten- & Mengen-Merge", () => {
 
   it("kombiniert inkompatible Einheiten verlustfrei (Fall B: 1 Bund + 20 g Petersilie)", () => {
     const open: FamilyOsOpenItem[] = [
-      { id: "t-pet", title: "1 Bund Petersilie", completed: false },
+      { id: "t-pet", title: "1 Bund Petersilie", completed: false, shopping_category: "Obst & Gemüse" },
     ];
     const plan = planShoppingListSync(open, [
       { name: "Petersilie", amount: 20, unit: "g" },
@@ -138,8 +171,8 @@ describe("Härtetest 3: FamilyOS-Dubletten- & Mengen-Merge", () => {
     ]);
 
     expect(plan.inserts).toEqual([
-      { title: "2 EL Butter" },
-      { title: "400 g Brokkoli" },
+      { title: "2 EL Butter", shoppingCategory: "Kühlregal", notes: null },
+      { title: "400 g Brokkoli", shoppingCategory: "Obst & Gemüse", notes: null },
     ]);
     expect(formatShoppingItemLabel(1000, "g", "Brokkoli")).toBe("1 kg Brokkoli");
   });

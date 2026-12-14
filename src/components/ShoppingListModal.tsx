@@ -109,7 +109,7 @@ export function ShoppingListModal({
         };
       });
 
-      const { addedCount, updatedCount } = await sendToFamilyOs(payload);
+      const { addedCount, updatedCount } = await sendToFamilyOs(payload, recipeTitle);
       const parts: string[] = [];
       if (addedCount > 0) {
         parts.push(
