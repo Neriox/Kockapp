@@ -309,6 +309,122 @@ function mapParsedRecipeToFormInput(
   };
 }
 
+function getThinkingLevelForModel(model: string): "minimal" | "low" {
+  const normalized = model.trim().toLowerCase();
+  if (
+    normalized.startsWith("gemini-3.6-flash") ||
+    normalized.startsWith("gemini-3.5-flash-lite") ||
+    normalized.startsWith("gemini-3.1-flash-lite") ||
+    normalized.startsWith("gemini-3-flash-preview")
+  ) {
+    return "minimal";
+  }
+  return "low";
+}
+
+function getImportModelCandidates(): string[] {
+  const raw = [getGeminiModel(), "gemini-3.6-flash", "gemini-3.5-flash-lite"];
+  return Array.from(new Set(raw.map((m) => m.trim()).filter(Boolean)));
+}
+
+function isRetryableModelFailure(err: unknown): boolean {
+  const message =
+    err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    message.includes("503") ||
+    message.includes("429") ||
+    message.includes("500") ||
+    message.includes("404") ||
+    message.includes("timeout") ||
+    message.includes("timed out") ||
+    message.includes("unavailable") ||
+    message.includes("high demand") ||
+    message.includes("overloaded") ||
+    message.includes("aborted") ||
+    message.includes("continuation") ||
+    message.includes("fetch failed")
+  );
+}
+
+type InteractionInputBlock =
+  | string
+  | Array<
+      | { type: "image"; mime_type: string; data: string }
+      | { type: "text"; text: string }
+    >;
+
+async function createStructuredInteraction(
+  apiKey: string,
+  input: InteractionInputBlock
+): Promise<string> {
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      retryOptions: { attempts: 1 },
+    },
+  });
+  const candidates = getImportModelCandidates();
+  let lastError: unknown;
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const model = candidates[i];
+    const timeoutMs = i === 0 ? 20000 : 15000;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let raceTimer: ReturnType<typeof setTimeout> | undefined;
+
+    try {
+      const interaction = await Promise.race([
+        ai.interactions.create(
+          {
+            model,
+            system_instruction: SYSTEM_INSTRUCTION,
+            input,
+            store: false,
+            generation_config: {
+              thinking_level: getThinkingLevelForModel(model),
+            },
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: RECIPE_IMPORT_JSON_SCHEMA,
+            },
+          },
+          {
+            timeout: timeoutMs,
+            maxRetries: 0,
+            fetchOptions: { signal: controller.signal },
+          }
+        ),
+        new Promise<never>((_resolve, reject) => {
+          raceTimer = setTimeout(
+            () => reject(new Error(`Zeitüberschreitung nach ${timeoutMs} ms (${model})`)),
+            timeoutMs + 500
+          );
+        }),
+      ]);
+
+      const jsonText = interaction.output_text;
+      if (jsonText && jsonText.trim().length > 0) {
+        return jsonText;
+      }
+      lastError = new Error(`Leere Antwort von ${model}.`);
+    } catch (err) {
+      lastError = err;
+      if (!isRetryableModelFailure(err) && i === candidates.length - 1) {
+        throw err;
+      }
+    } finally {
+      clearTimeout(timer);
+      if (raceTimer) clearTimeout(raceTimer);
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("KI-Extraktion fehlgeschlagen.");
+}
+
 export async function extractRecipeWithGeminiText(options: {
   rawText: string;
   sourceUrl?: string | null;
@@ -320,23 +436,10 @@ export async function extractRecipeWithGeminiText(options: {
     throw new Error("GEMINI_API_KEY ist nicht konfiguriert.");
   }
 
-  const ai = new GoogleGenAI({ apiKey });
-  const interaction = await ai.interactions.create({
-    model: getGeminiModel(),
-    system_instruction: SYSTEM_INSTRUCTION,
-    input: `Bitte extrahiere und strukturiere das folgende Rezept vollständig:\n\n${options.rawText}`,
-    store: false,
-    response_format: {
-      type: "text",
-      mime_type: "application/json",
-      schema: RECIPE_IMPORT_JSON_SCHEMA,
-    },
-  });
-
-  const jsonText = interaction.output_text;
-  if (!jsonText) {
-    throw new Error("Gemini hat keine strukturierte Antwort zurückgeliefert.");
-  }
+  const jsonText = await createStructuredInteraction(
+    apiKey,
+    `Bitte extrahiere und strukturiere das folgende Rezept vollständig:\n\n${options.rawText}`
+  );
 
   const rawJson = JSON.parse(jsonText);
   return mapParsedRecipeToFormInput(rawJson, {
@@ -356,7 +459,6 @@ export async function extractRecipeWithGeminiImages(options: {
     throw new Error("GEMINI_API_KEY ist nicht konfiguriert.");
   }
 
-  const ai = new GoogleGenAI({ apiKey });
   const contentBlocks: Array<
     | { type: "image"; mime_type: string; data: string }
     | { type: "text"; text: string }
@@ -373,22 +475,7 @@ export async function extractRecipeWithGeminiImages(options: {
       : "Lies alle hochgeladenen Rezeptseiten bzw. Screenshots vollständig aus (inkl. Zutaten, Mengen, Schritten und eventuellen Thermomix-Symbolen) und bringe sie in das einheitliche Rezept-JSON.",
   });
 
-  const interaction = await ai.interactions.create({
-    model: getGeminiModel(),
-    system_instruction: SYSTEM_INSTRUCTION,
-    input: contentBlocks,
-    store: false,
-    response_format: {
-      type: "text",
-      mime_type: "application/json",
-      schema: RECIPE_IMPORT_JSON_SCHEMA,
-    },
-  });
-
-  const jsonText = interaction.output_text;
-  if (!jsonText) {
-    throw new Error("Gemini Vision konnte kein Rezept aus dem Foto erkennen.");
-  }
+  const jsonText = await createStructuredInteraction(apiKey, contentBlocks);
 
   const rawJson = JSON.parse(jsonText);
   return mapParsedRecipeToFormInput(rawJson, {

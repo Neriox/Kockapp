@@ -65,17 +65,26 @@ export function parseIngredientLine(line: string, sortOrder: number): Ingredient
   );
 
   if (!match) {
+    let rawName = cleaned;
+    let preparationNote: string | null = null;
+    const commaMatch = cleaned.match(
+      /^([^,]+),\s*((?:zum|zur|in|nach|frisch|fein|grob|gewürfelt|gehackt|geschnitten|gerieben|geschält|etwas|ca\.|optional).*)$/i
+    );
+    if (commaMatch) {
+      rawName = commaMatch[1].trim();
+      preparationNote = commaMatch[2].trim();
+    }
     return {
       id: crypto.randomUUID(),
       sort_order: sortOrder,
       group_name: null,
-      name: cleaned,
-      normalized_name: normalizeGermanIngredientName(cleaned) || cleaned.toLowerCase(),
+      name: rawName,
+      normalized_name: normalizeGermanIngredientName(rawName) || rawName.toLowerCase(),
       amount: null,
       unit: "",
-      scaling_type: FIXED_HINTS.test(cleaned) ? "fixed" : "to_taste",
+      scaling_type: FIXED_HINTS.test(rawName) ? "fixed" : "to_taste",
       min_amount: null,
-      preparation_note: null,
+      preparation_note: preparationNote,
     };
   }
 
@@ -149,7 +158,7 @@ export function extractThermomixFromText(text: string): {
 
   const tempMatch = text.match(/\b(Varoma|\d{2,3}\s*°C)\b/i);
   const speedMatch = text.match(
-    /(?:Stufe\s*([0-9]+(?:[.,]5)?)|Sanftrührstufe|Teigstufe|Turbo)/i
+    /(?:Stufe\s*([0-9]+(?:[.,]5)?(?:\s*[-–]\s*[0-9]+(?:[.,]5)?)?)|Sanftrührstufe|Teigstufe|Turbo)/i
   );
   const reverse = /linkslauf|↺|🥄/i.test(text);
 
@@ -164,7 +173,7 @@ export function extractThermomixFromText(text: string): {
     } else if (/turbo/i.test(speedMatch[0])) {
       speed = "Turbo";
     } else if (speedMatch[1]) {
-      speed = speedMatch[1].replace(",", ".");
+      speed = speedMatch[1].replace(/\s*[-–]\s*/g, "-").replace(/,/g, ".");
     }
   }
 
@@ -301,15 +310,7 @@ export function parsePlainTextRecipeFallback(options: {
     prep_time_min: null,
     total_time_min: null,
     is_thermomix: isThermomix,
-    category: /suppe/i.test(title)
-      ? "Suppe & Eintopf"
-      : /auflauf/i.test(title)
-        ? "Auflauf"
-        : /pasta|spaghetti|nudeln/i.test(title)
-          ? "Pasta"
-          : /kuchen|torte|muffin/i.test(title)
-            ? "Backen & Süßes"
-            : "Hauptgericht",
+    category: inferRecipeCategory(title, options.text),
     tags,
     notes: null,
     is_favorite: false,
@@ -317,6 +318,52 @@ export function parsePlainTextRecipeFallback(options: {
     ingredients,
     steps,
   };
+}
+
+export function inferRecipeCategory(title: string, text = ""): string {
+  const haystack = `${title} ${text}`;
+  if (/suppe|eintopf|brühe|potage|chowder/i.test(haystack)) return "Suppe & Eintopf";
+  if (/auflauf|gratin|überbacken|lasagne/i.test(haystack)) return "Auflauf";
+  if (/pasta|spaghetti|nudeln|penne|tagliatelle|gnocchi|risotto/i.test(haystack)) return "Pasta";
+  if (/kuchen|torte|muffin|waffel|keks|plätzchen|dessert|pudding|brownie/i.test(haystack)) {
+    return "Backen & Süßes";
+  }
+  if (/salat|bowl/i.test(haystack)) return "Salat & Bowl";
+  if (/dip|aufstrich|pesto|soße|sauce|snack|brötchen|brot/i.test(haystack)) return "Snack & Dip";
+  if (/frühstück|porridge|müsli|pancake|pfannkuchen/i.test(haystack)) return "Frühstück";
+  return "Hauptgericht";
+}
+
+export function parseIsoDurationMinutes(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) {
+    return Math.round(raw);
+  }
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const isoMatch = trimmed.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/i);
+  if (isoMatch && (isoMatch[1] || isoMatch[2] || isoMatch[3] || isoMatch[4])) {
+    const days = Number(isoMatch[1] || 0);
+    const hours = Number(isoMatch[2] || 0);
+    const mins = Number(isoMatch[3] || 0);
+    const secs = Number(isoMatch[4] || 0);
+    return days * 24 * 60 + hours * 60 + mins + Math.round(secs / 60);
+  }
+
+  let total = 0;
+  let matched = false;
+  const hMatch = trimmed.match(/(\d+)\s*(?:std\.?|stunden?|h)\b/i);
+  const mMatch = trimmed.match(/(\d+)\s*(?:min\.?|minuten?|m)\b/i);
+  if (hMatch) {
+    total += Number(hMatch[1]) * 60;
+    matched = true;
+  }
+  if (mMatch) {
+    total += Number(mMatch[1]);
+    matched = true;
+  }
+  return matched ? total : null;
 }
 
 export function parseJsonLdRecipeFallback(
@@ -395,6 +442,8 @@ export function parseJsonLdRecipeFallback(
   );
 
   const hostname = new URL(sourceUrl).hostname.replace(/^www\./, "");
+  const prepTimeMin = parseIsoDurationMinutes(jsonLd.prepTime);
+  const totalTimeMin = parseIsoDurationMinutes(jsonLd.totalTime) ?? prepTimeMin;
 
   return {
     title: name,
@@ -403,10 +452,10 @@ export function parseJsonLdRecipeFallback(
     source_url: sourceUrl,
     source_name: hostname,
     base_servings: baseServings,
-    prep_time_min: null,
-    total_time_min: null,
+    prep_time_min: prepTimeMin,
+    total_time_min: totalTimeMin,
     is_thermomix: isThermomix,
-    category: "Hauptgericht",
+    category: inferRecipeCategory(name, fullText),
     tags: isThermomix ? ["Thermomix"] : [],
     notes: null,
     is_favorite: false,

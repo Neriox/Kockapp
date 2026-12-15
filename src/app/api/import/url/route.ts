@@ -8,50 +8,16 @@ import {
 } from "@/lib/fallback-recipe-parser";
 import { extractRecipeWithGeminiText } from "@/lib/gemini-importer";
 import { archiveRemoteImageUrl, assertSafeExternalUrl } from "@/lib/image-storage";
+import { extractStructuredRecipeFromHtml } from "@/lib/recipe-html-extractor";
+
+export const maxDuration = 60;
 
 const UrlImportSchema = z.object({
   url: z.string().trim().url("Bitte gib eine gültige Rezept-URL ein."),
 });
 
-function findRecipeInJsonLd(node: unknown): Record<string, unknown> | null {
-  if (!node) return null;
-  if (Array.isArray(node)) {
-    for (const item of node) {
-      const found = findRecipeInJsonLd(item);
-      if (found) return found;
-    }
-    return null;
-  }
-  if (typeof node === "object") {
-    const record = node as Record<string, unknown>;
-    const typeVal = record["@type"];
-    const types = Array.isArray(typeVal) ? typeVal : [typeVal];
-    if (types.some((t) => typeof t === "string" && t.toLowerCase() === "recipe")) {
-      return record;
-    }
-    if (record["@graph"]) {
-      return findRecipeInJsonLd(record["@graph"]);
-    }
-  }
-  return null;
-}
-
-function extractImageFromJsonLd(recipeObj: Record<string, unknown>): string | null {
-  const img = recipeObj.image;
-  if (typeof img === "string") return img;
-  if (Array.isArray(img)) {
-    for (const entry of img) {
-      if (typeof entry === "string") return entry;
-      if (entry && typeof entry === "object" && typeof (entry as Record<string, unknown>).url === "string") {
-        return String((entry as Record<string, unknown>).url);
-      }
-    }
-  }
-  if (img && typeof img === "object" && typeof (img as Record<string, unknown>).url === "string") {
-    return String((img as Record<string, unknown>).url);
-  }
-  return null;
-}
+const GEMINI_FALLBACK_NOTICE =
+  "Die KI war gerade stark ausgelastet – das Rezept wurde direkt aus den strukturierten Seitendaten übernommen. Bitte kurz prüfen!";
 
 export async function POST(request: Request) {
   let body: unknown;
@@ -121,38 +87,20 @@ export async function POST(request: Request) {
     }
 
     const html = await response.text();
-    const $ = cheerio.load(html);
+    const {
+      structuredRecipe,
+      imageUrl: resolvedImage,
+      pageTitle,
+    } = extractStructuredRecipeFromHtml(html, targetUrl.toString());
 
-    let jsonLdRecipe: Record<string, unknown> | null = null;
-    $('script[type="application/ld+json"]').each((_i, el) => {
-      if (jsonLdRecipe) return;
-      const content = $(el).html();
-      if (!content) return;
-      try {
-        const json = JSON.parse(content);
-        jsonLdRecipe = findRecipeInJsonLd(json);
-      } catch {
-        // Ignoriere fehlerhafte JSON-LD Blöcke
-      }
-    });
-
-    const ogImage =
-      $('meta[property="og:image"]').attr("content") ||
-      $('meta[name="twitter:image"]').attr("content") ||
-      null;
-    const rawImage =
-      (jsonLdRecipe ? extractImageFromJsonLd(jsonLdRecipe) : null) || ogImage;
-    const resolvedImage = rawImage
-      ? new URL(rawImage, targetUrl.toString()).toString()
-      : null;
-
-    const archivedImageUrl = resolvedImage
-      ? await archiveRemoteImageUrl(resolvedImage)
-      : null;
+    const archiveImagePromise = resolvedImage
+      ? archiveRemoteImageUrl(resolvedImage)
+      : Promise.resolve(null);
 
     const hostname = targetUrl.hostname.replace(/^www\./, "");
 
-    if (!jsonLdRecipe) {
+    if (!structuredRecipe) {
+      const $ = cheerio.load(html);
       $("script, style, nav, header, footer, aside, noscript, iframe").remove();
       const bodyText = $("body").text().replace(/\s+/g, " ").trim();
 
@@ -171,18 +119,42 @@ export async function POST(request: Request) {
         );
       }
 
+      const fallbackRawText = `${pageTitle || hostname}\n\n${$("main, article, body").first().text()}`;
+
       if (isGeminiConfigured()) {
-        const recipe = await extractRecipeWithGeminiText({
-          rawText: `Quelle: ${hostname}\nTitel: ${$("title").text()}\n\n${bodyText.slice(0, 15000)}`,
-          sourceUrl: targetUrl.toString(),
-          sourceName: hostname,
-          imageUrl: archivedImageUrl,
-        });
-        return NextResponse.json({ recipe, usedFallbackParser: false });
+        try {
+          const [archivedImageUrl, recipe] = await Promise.all([
+            archiveImagePromise,
+            extractRecipeWithGeminiText({
+              rawText: `Quelle: ${hostname}\nTitel: ${pageTitle}\n\n${bodyText.slice(0, 15000)}`,
+              sourceUrl: targetUrl.toString(),
+              sourceName: hostname,
+              imageUrl: null,
+            }),
+          ]);
+          return NextResponse.json({
+            recipe: { ...recipe, image_url: archivedImageUrl },
+            usedFallbackParser: false,
+          });
+        } catch {
+          const archivedImageUrl = await archiveImagePromise;
+          const fallbackRecipe = parsePlainTextRecipeFallback({
+            text: fallbackRawText,
+            sourceUrl: targetUrl.toString(),
+            sourceName: hostname,
+            imageUrl: archivedImageUrl,
+          });
+          return NextResponse.json({
+            recipe: fallbackRecipe,
+            usedFallbackParser: true,
+            fallbackNotice: GEMINI_FALLBACK_NOTICE,
+          });
+        }
       }
 
+      const archivedImageUrl = await archiveImagePromise;
       const fallbackRecipe = parsePlainTextRecipeFallback({
-        text: `${$("title").text()}\n\n${$("main, article, body").first().text()}`,
+        text: fallbackRawText,
         sourceUrl: targetUrl.toString(),
         sourceName: hostname,
         imageUrl: archivedImageUrl,
@@ -191,17 +163,38 @@ export async function POST(request: Request) {
     }
 
     if (isGeminiConfigured()) {
-      const recipe = await extractRecipeWithGeminiText({
-        rawText: JSON.stringify(jsonLdRecipe, null, 2),
-        sourceUrl: targetUrl.toString(),
-        sourceName: hostname,
-        imageUrl: archivedImageUrl,
-      });
-      return NextResponse.json({ recipe, usedFallbackParser: false });
+      try {
+        const [archivedImageUrl, recipe] = await Promise.all([
+          archiveImagePromise,
+          extractRecipeWithGeminiText({
+            rawText: JSON.stringify(structuredRecipe, null, 2),
+            sourceUrl: targetUrl.toString(),
+            sourceName: hostname,
+            imageUrl: null,
+          }),
+        ]);
+        return NextResponse.json({
+          recipe: { ...recipe, image_url: archivedImageUrl },
+          usedFallbackParser: false,
+        });
+      } catch {
+        const archivedImageUrl = await archiveImagePromise;
+        const fallbackRecipe = parseJsonLdRecipeFallback(
+          structuredRecipe,
+          targetUrl.toString(),
+          archivedImageUrl
+        );
+        return NextResponse.json({
+          recipe: fallbackRecipe,
+          usedFallbackParser: true,
+          fallbackNotice: GEMINI_FALLBACK_NOTICE,
+        });
+      }
     }
 
+    const archivedImageUrl = await archiveImagePromise;
     const fallbackRecipe = parseJsonLdRecipeFallback(
-      jsonLdRecipe,
+      structuredRecipe,
       targetUrl.toString(),
       archivedImageUrl
     );

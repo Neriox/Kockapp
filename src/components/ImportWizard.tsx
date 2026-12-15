@@ -57,12 +57,30 @@ export function ImportWizard() {
 
   const [extractedRecipe, setExtractedRecipe] = useState<RecipeFormInput | null>(null);
   const [usedFallback, setUsedFallback] = useState(false);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
+
+  async function parseJsonResponse(res: Response) {
+    const raw = await res.text();
+    if (!raw) {
+      throw new Error(`Leere Server-Antwort (HTTP ${res.status}).`);
+    }
+    try {
+      return JSON.parse(raw);
+    } catch {
+      throw new Error(
+        res.status >= 500
+          ? `Der Server hat zu lange gebraucht (HTTP ${res.status}). Bitte versuche es gleich noch einmal.`
+          : `Unerwartete Server-Antwort (HTTP ${res.status}).`
+      );
+    }
+  }
 
   async function handleUrlImport(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
     setErrorMsg(null);
     setAuthWallMsg(null);
+    setFallbackNotice(null);
 
     try {
       const res = await fetch("/api/import/url", {
@@ -70,7 +88,7 @@ export function ImportWizard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: urlInput.trim() }),
       });
-      const data = await res.json();
+      const data = await parseJsonResponse(res);
       if (!res.ok) {
         if (data.errorCode === "AUTH_REQUIRED") {
           setAuthWallMsg(data.message || data.error);
@@ -82,6 +100,7 @@ export function ImportWizard() {
 
       setExtractedRecipe(data.recipe);
       setUsedFallback(Boolean(data.usedFallbackParser));
+      setFallbackNotice(typeof data.fallbackNotice === "string" ? data.fallbackNotice : null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "URL-Import fehlgeschlagen.");
     } finally {
@@ -94,6 +113,7 @@ export function ImportWizard() {
     setLoading(true);
     setErrorMsg(null);
     setAuthWallMsg(null);
+    setFallbackNotice(null);
 
     try {
       const res = await fetch("/api/import/text", {
@@ -106,12 +126,13 @@ export function ImportWizard() {
           imageDataUrl: textPhotoDataUrl,
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonResponse(res);
       if (!res.ok) {
         throw new Error(data.error || "Text-Import fehlgeschlagen.");
       }
       setExtractedRecipe(data.recipe);
       setUsedFallback(Boolean(data.usedFallbackParser));
+      setFallbackNotice(typeof data.fallbackNotice === "string" ? data.fallbackNotice : null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Text-Import fehlgeschlagen.");
     } finally {
@@ -129,6 +150,7 @@ export function ImportWizard() {
     setLoading(true);
     setErrorMsg(null);
     setAuthWallMsg(null);
+    setFallbackNotice(null);
 
     try {
       const fd = new FormData();
@@ -143,12 +165,13 @@ export function ImportWizard() {
         method: "POST",
         body: fd,
       });
-      const data = await res.json();
+      const data = await parseJsonResponse(res);
       if (!res.ok) {
         throw new Error(data.error || "Foto-Auslesung fehlgeschlagen.");
       }
       setExtractedRecipe(data.recipe);
       setUsedFallback(Boolean(data.usedFallbackParser));
+      setFallbackNotice(typeof data.fallbackNotice === "string" ? data.fallbackNotice : null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Foto-Import fehlgeschlagen.");
     } finally {
@@ -185,7 +208,8 @@ export function ImportWizard() {
             </div>
             <p className="text-xs sm:text-sm text-[var(--ink-primary)]">
               {usedFallback
-                ? "Hinweis: Ohne gesetzten GEMINI_API_KEY wurde die automatische Struktur-Erkennung genutzt. Prüfe kurz Zutaten, Skalierungstypen & Thermomix-Badges vor dem Speichern."
+                ? fallbackNotice ||
+                  "Hinweis: Die automatische Struktur-Erkennung wurde genutzt. Prüfe kurz Zutaten, Skalierungstypen & Thermomix-Badges vor dem Speichern."
                 : "Prüfe kurz die extrahierten Zutaten, Thermomix-Parameter und verknüpften Schritte – du kannst alles vor dem Speichern anpassen."}
             </p>
           </div>
@@ -193,6 +217,8 @@ export function ImportWizard() {
             type="button"
             onClick={() => {
               setExtractedRecipe(null);
+              setUsedFallback(false);
+              setFallbackNotice(null);
               setErrorMsg(null);
             }}
             className="min-h-[44px] px-4 rounded-2xl bg-white border border-[var(--border-warm)] text-sm font-semibold flex items-center gap-2 shrink-0 cursor-pointer"

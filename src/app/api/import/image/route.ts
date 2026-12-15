@@ -3,6 +3,8 @@ import { isGeminiConfigured } from "@/lib/env";
 import { extractRecipeWithGeminiImages } from "@/lib/gemini-importer";
 import { uploadImageBufferToStorage } from "@/lib/image-storage";
 
+export const maxDuration = 60;
+
 const ALLOWED_IMAGE_TYPES = new Set([
   "image/jpeg",
   "image/jpg",

@@ -5,6 +5,8 @@ import { parsePlainTextRecipeFallback } from "@/lib/fallback-recipe-parser";
 import { extractRecipeWithGeminiText } from "@/lib/gemini-importer";
 import { uploadImageBufferToStorage } from "@/lib/image-storage";
 
+export const maxDuration = 60;
+
 const TextImportSchema = z.object({
   text: z.string().trim().min(15, "Bitte füge einen Rezepttext ein.").max(30000),
   sourceUrl: z.string().trim().max(1000).nullable().optional(),
@@ -41,13 +43,28 @@ export async function POST(request: Request) {
     const storedImage = await persistOptionalDataUrl(parsed.data.imageDataUrl);
 
     if (isGeminiConfigured()) {
-      const recipe = await extractRecipeWithGeminiText({
-        rawText: parsed.data.text,
-        sourceUrl: parsed.data.sourceUrl ?? null,
-        sourceName: parsed.data.sourceName ?? null,
-        imageUrl: storedImage,
-      });
-      return NextResponse.json({ recipe, usedFallbackParser: false });
+      try {
+        const recipe = await extractRecipeWithGeminiText({
+          rawText: parsed.data.text,
+          sourceUrl: parsed.data.sourceUrl ?? null,
+          sourceName: parsed.data.sourceName ?? null,
+          imageUrl: storedImage,
+        });
+        return NextResponse.json({ recipe, usedFallbackParser: false });
+      } catch {
+        const fallbackRecipe = parsePlainTextRecipeFallback({
+          text: parsed.data.text,
+          sourceUrl: parsed.data.sourceUrl ?? null,
+          sourceName: parsed.data.sourceName ?? null,
+          imageUrl: storedImage,
+        });
+        return NextResponse.json({
+          recipe: fallbackRecipe,
+          usedFallbackParser: true,
+          fallbackNotice:
+            "Die KI war gerade stark ausgelastet – dein Text wurde direkt strukturiert übernommen. Bitte kurz prüfen!",
+        });
+      }
     }
 
     const fallbackRecipe = parsePlainTextRecipeFallback({
