@@ -201,9 +201,12 @@ export function CookbookProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     void (async () => {
       await Promise.resolve();
-      if (active) {
-        await refreshRecipes();
+      if (!active) return;
+      if (typeof window !== "undefined" && window.location.pathname.startsWith("/login")) {
+        setLoading(false);
+        return;
       }
+      await refreshRecipes();
     })();
     return () => {
       active = false;
